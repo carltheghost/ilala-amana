@@ -1,0 +1,23 @@
+{
+  "repository": "https://github.com/mrdoob/three.js",
+  "version": "0.170.0",
+  "tag": "r170",
+  "commit": "beab9e845f9e5ae11d648f55b24a0e910b56a85a",
+  "license": "MIT",
+  "files": [
+    {
+      "path": "three.module.min.js",
+      "upstreamPath": "build/three.module.min.js",
+      "bytes": 691648,
+      "sha256": "08fd7545d13d2c7fb65ab691530a802dafefd638596501854f267d0fb13c39e7",
+      "gitBlob": "282d1087068fab752a7e59b65aaa61c8b0a4be8c"
+    },
+    {
+      "path": "THREE-LICENSE.txt",
+      "upstreamPath": "LICENSE",
+      "bytes": 1081,
+      "sha256": "4c40a1ef62450b857c3b2aaf294936304cd552d965fbcd9d32d4c5bcf4ba4454",
+      "gitBlob": "d33709fbf00f10b928bae20baf72a5c6da92d03a"
+    }
+  ]
+}
