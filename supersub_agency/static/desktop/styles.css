@@ -351,6 +351,7 @@ body {
 }
 
 .panel {
+  --card-entry-offset: 24px;
   position: absolute;
   inset: 0;
   padding: 22px 26px;
@@ -613,7 +614,7 @@ button:focus-visible, input:focus-visible, summary:focus-visible {
 @keyframes card-in {
   from {
     opacity: 0;
-    transform: translateX(24px) translateZ(-40px);
+    transform: translateX(var(--card-entry-offset)) translateZ(-40px);
   }
 }
 
@@ -711,7 +712,9 @@ button:focus-visible, input:focus-visible, summary:focus-visible {
   .metric { text-align: left; }
   .metric-label { font-size: 0.55rem; }
   .risk-pill { padding: 8px 10px; }
-  .panel { padding: 16px; }
+  /* Delayed cards keep their first animation frame. Keep that frame inside
+     the 16px gutter so the phone panel never gains a horizontal scroll area. */
+  .panel { padding: 16px; --card-entry-offset: 12px; }
   .composer-row { gap: 12px; }
   .btn-primary, .chip, .gates-fold summary { min-height: 44px; }
   .status-bar { padding: 8px 12px; }
