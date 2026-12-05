@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import mimetypes
 import threading
 import webbrowser
@@ -10,13 +11,14 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 
 from supersub_agency.agency import AgencyAgent
 from supersub_agency.contracts import TaskRequest
 from supersub_agency.desktop.serialize import agency_response_to_dict, capabilities_payload
 
 STATIC_ROOT = Path(__file__).resolve().parent.parent / "static" / "desktop"
+MAX_REQUEST_BYTES = 64 * 1024
 
 
 class DesktopHandler(BaseHTTPRequestHandler):
@@ -55,7 +57,7 @@ class DesktopHandler(BaseHTTPRequestHandler):
         self.end_headers()
 
     def do_GET(self) -> None:
-        path = urlparse(self.path).path
+        path = unquote(urlparse(self.path).path)
 
         if path in ("/", "/index.html"):
             return self._serve_file("index.html")
@@ -78,21 +80,46 @@ class DesktopHandler(BaseHTTPRequestHandler):
             self._send_json({"error": "not found"}, HTTPStatus.NOT_FOUND)
             return
 
-        length = int(self.headers.get("Content-Length", 0))
+        try:
+            length = int(self.headers.get("Content-Length", 0))
+        except ValueError:
+            self._send_json({"error": "invalid Content-Length"}, HTTPStatus.BAD_REQUEST)
+            return
+        if length < 0:
+            self._send_json({"error": "invalid Content-Length"}, HTTPStatus.BAD_REQUEST)
+            return
+        if length > MAX_REQUEST_BYTES:
+            self._send_json({"error": "mission request is too large"}, HTTPStatus.REQUEST_ENTITY_TOO_LARGE)
+            return
         raw = self.rfile.read(length) if length else b"{}"
         try:
             data = json.loads(raw.decode("utf-8"))
-        except json.JSONDecodeError:
+        except (ValueError, UnicodeDecodeError):
             self._send_json({"error": "invalid JSON"}, HTTPStatus.BAD_REQUEST)
             return
+        if not isinstance(data, dict):
+            self._send_json({"error": "JSON body must be an object"}, HTTPStatus.BAD_REQUEST)
+            return
 
-        mission = (data.get("mission") or data.get("text") or "").strip()
+        mission = data.get("mission") or data.get("text") or ""
+        if not isinstance(mission, str):
+            self._send_json({"error": "mission must be text"}, HTTPStatus.BAD_REQUEST)
+            return
+        mission = mission.strip()
         if not mission:
             self._send_json({"error": "mission is required"}, HTTPStatus.BAD_REQUEST)
             return
 
         budget = data.get("budget_usd", data.get("budget"))
-        budget_usd = float(budget) if budget is not None else None
+        try:
+            if budget is not None and (isinstance(budget, bool) or not isinstance(budget, (str, int, float))):
+                raise ValueError("invalid budget type")
+            budget_usd = float(budget) if budget is not None else None
+            if budget_usd is not None and (not math.isfinite(budget_usd) or budget_usd < 0):
+                raise ValueError("invalid budget range")
+        except (ValueError, TypeError, OverflowError):
+            self._send_json({"error": "budget must be a finite, nonnegative number"}, HTTPStatus.BAD_REQUEST)
+            return
 
         response = AgencyAgent().handle(TaskRequest(text=mission, budget_usd=budget_usd))
         self._send_json(
@@ -104,8 +131,13 @@ class DesktopHandler(BaseHTTPRequestHandler):
         )
 
     def _serve_file(self, relative: str) -> None:
-        target = (STATIC_ROOT / relative).resolve()
-        if not str(target).startswith(str(STATIC_ROOT.resolve())):
+        root = STATIC_ROOT.resolve()
+        try:
+            target = (root / relative).resolve()
+        except (ValueError, OSError, RuntimeError):
+            self._send_json({"error": "invalid static path"}, HTTPStatus.BAD_REQUEST)
+            return
+        if not target.is_relative_to(root):
             self._send_json({"error": "forbidden"}, HTTPStatus.FORBIDDEN)
             return
         if not target.is_file():
@@ -129,7 +161,7 @@ def run_desktop(
     httpd = ThreadingHTTPServer((host, port), DesktopHandler)
     httpd.quiet = quiet  # type: ignore[attr-defined]
 
-    url = f"http://{host}:{port}/"
+    url = f"http://{host}:{httpd.server_address[1]}/"
     print(f"SuperSub 4D Command Deck → {url}")
     print("Press Ctrl+C to stop.")
 

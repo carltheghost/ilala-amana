@@ -19,7 +19,7 @@ class AgencyAgentTests(unittest.TestCase):
         self.assertTrue(response.gated_actions)
         self.assertIn("Money Scout", response.specialist)
 
-    def test_routes_selling_and_shipping_to_commerce(self) -> None:
+    def test_routes_selling_and_shipping_to_logistics(self) -> None:
         response = AgencyAgent().handle(
             TaskRequest(text="Help me sell products online and handle shipping")
         )

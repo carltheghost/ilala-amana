@@ -7,24 +7,50 @@ const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 
 // ——— Hyperspace (Three.js) ———
 
-function initHyperspace() {
+function initHyperspace(THREE) {
   const canvas = $("#hyperspace");
-  if (!window.THREE) {
-    console.warn("Three.js not loaded; skipping hyperspace.");
-    return null;
-  }
+  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+  let renderer;
+  let scene;
+  const listeners = [];
+  let frame = null;
+  let paused = false;
+  let disposed = false;
+  const listen = (target, event, handler, options) => {
+    target.addEventListener(event, handler, options);
+    listeners.push(() => target.removeEventListener(event, handler, options));
+  };
+  const pause = () => {
+    paused = true;
+    if (frame !== null) cancelAnimationFrame(frame);
+    frame = null;
+  };
+  const dispose = () => {
+    if (disposed) return;
+    disposed = true;
+    pause();
+    listeners.forEach((remove) => remove());
+    const resources = new Set();
+    scene?.traverse((object) => {
+      if (object.geometry) resources.add(object.geometry);
+      for (const material of [].concat(object.material || [])) resources.add(material);
+    });
+    resources.forEach((resource) => resource.dispose());
+    renderer?.dispose();
+  };
 
   try {
-    const scene = new THREE.Scene();
+    scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 2000);
     camera.position.z = 42;
 
-    const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: true, failIfMajorPerformanceCaveat: false });
+    renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: true, failIfMajorPerformanceCaveat: false });
     renderer.setPixelRatio(1);
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.setClearColor(0x03040a, 1);
 
-  const particles = 4200;
+  const particles = window.matchMedia("(max-width: 900px)").matches ? 1200 : 4200;
+  canvas.dataset.particles = String(particles);
   const positions = new Float32Array(particles * 3);
   const colors = new Float32Array(particles * 3);
   for (let i = 0; i < particles; i++) {
@@ -115,13 +141,15 @@ function initHyperspace() {
   let pointerX = 0;
   let pointerY = 0;
   let scrollW = 0;
-  window.addEventListener("pointermove", (e) => {
+  listen(window, "pointermove", (e) => {
+    if (reducedMotion.matches) return;
     pointerX = (e.clientX / window.innerWidth - 0.5) * 2;
     pointerY = (e.clientY / window.innerHeight - 0.5) * 2;
   });
-  window.addEventListener(
+  listen(window,
     "wheel",
     (e) => {
+      if (reducedMotion.matches) return;
       scrollW = Math.max(-2, Math.min(2, scrollW + e.deltaY * 0.001));
     },
     { passive: true }
@@ -129,9 +157,8 @@ function initHyperspace() {
 
   const clock = new THREE.Clock();
 
-  function animate() {
-    requestAnimationFrame(animate);
-    const t = clock.getElapsedTime();
+  function render() {
+    const t = reducedMotion.matches ? 0 : clock.getElapsedTime();
     const wAngle = t * 0.35 + scrollW;
     const vAngle = t * 0.22;
 
@@ -152,19 +179,42 @@ function initHyperspace() {
 
     renderer.render(scene, camera);
   }
-  animate();
+  function animate() {
+    frame = null;
+    if (disposed || paused || document.hidden || reducedMotion.matches) return;
+    render();
+    frame = requestAnimationFrame(animate);
+  }
+  function resume() {
+    if (disposed) return;
+    pause();
+    paused = false;
+    if (document.hidden) return;
+    if (reducedMotion.matches) pointerX = pointerY = scrollW = 0;
+    render();
+    if (!reducedMotion.matches) frame = requestAnimationFrame(animate);
+  }
+  resume();
 
-  window.addEventListener("resize", () => {
+  listen(window, "resize", () => {
     camera.aspect = window.innerWidth / window.innerHeight;
     camera.updateProjectionMatrix();
     renderer.setSize(window.innerWidth, window.innerHeight);
+    if (!paused && !document.hidden) render();
   });
+  listen(reducedMotion, "change", resume);
+  listen(document, "visibilitychange", () => document.hidden ? pause() : resume());
+  listen(window, "pagehide", (event) => event.persisted ? pause() : dispose());
+  listen(window, "pageshow", resume);
 
     return { setIntensity: (factor) => {
+      if (disposed) return;
       particleMat.opacity = 0.45 + factor * 0.4;
       edgeMat.opacity = 0.2 + factor * 0.25;
-    }};
+      if (reducedMotion.matches && !paused && !document.hidden) render();
+    }, dispose };
   } catch (err) {
+    dispose();
     console.warn("WebGL initialization failed:", err);
     if (canvas) canvas.style.display = 'none';
     return null;
@@ -175,6 +225,25 @@ function initHyperspace() {
 
 let hyperspace = null;
 let timeSlice = 0;
+let missionPending = false;
+let capabilitiesLoaded = false;
+let hasResponse = false;
+
+async function startHyperspace() {
+  const canvas = $("#hyperspace");
+  canvas.dataset.state = "loading";
+  try {
+    // r170's legacy global bundle no longer exists. Keep this deck's renderer,
+    // but load its exact pinned ES module independently of the working UI.
+    const THREE = await import("./vendor/three.module.min.js");
+    hyperspace = initHyperspace(THREE);
+    canvas.dataset.state = hyperspace ? "ready" : "unavailable";
+  } catch (error) {
+    canvas.dataset.state = "unavailable";
+    canvas.hidden = true;
+    console.warn("Hyperspace unavailable; the local planner remains ready.", error);
+  }
+}
 
 function startTimeSlice() {
   setInterval(() => {
@@ -194,7 +263,15 @@ function updateHyperDepth() {
 
 function initParallax() {
   const deck = $("#deck");
+  const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+  reducedMotion.addEventListener("change", () => {
+    if (!reducedMotion.matches) return;
+    $$(".panel").forEach((panel) => panel.style.removeProperty("transform"));
+    deck.style.setProperty("--parallax-w", "0");
+    updateHyperDepth();
+  });
   window.addEventListener("pointermove", (e) => {
+    if (reducedMotion.matches || e.pointerType === "touch") return;
     const x = (e.clientX / window.innerWidth - 0.5) * 2;
     const y = (e.clientY / window.innerHeight - 0.5) * 2;
     deck.style.setProperty("--parallax-x", x.toFixed(3));
@@ -206,20 +283,30 @@ function initParallax() {
     });
   });
   window.addEventListener("wheel", (e) => {
+    if (reducedMotion.matches) return;
     const cur = parseFloat(deck.style.getPropertyValue("--parallax-w") || "0");
     deck.style.setProperty("--parallax-w", Math.max(-1, Math.min(1, cur + e.deltaY * 0.002)).toFixed(3));
     updateHyperDepth();
   });
 }
 
-function setPanel(name) {
-  $$(".dock-item").forEach((btn) => {
-    btn.classList.toggle("active", btn.dataset.panel === name);
+function setPanel(name, { focus = false } = {}) {
+  const selected = $$(".panel").find((panel) => panel.dataset.panel === name);
+  if (!selected) return;
+  $$(".dock-item[data-panel]").forEach((btn) => {
+    const active = btn.dataset.panel === name;
+    btn.classList.toggle("active", active);
+    if (active) btn.setAttribute("aria-current", "page");
+    else btn.removeAttribute("aria-current");
   });
   $$(".panel").forEach((p) => {
-    p.classList.toggle("active", p.dataset.panel === name);
+    const active = p === selected;
+    p.classList.toggle("active", active);
+    p.hidden = !active;
+    p.setAttribute("aria-hidden", String(!active));
   });
   $("#agency-core")?.classList.toggle("dim", name !== "mission");
+  if (focus) $("h2", selected)?.focus();
 }
 
 function setStatus(text) {
@@ -241,6 +328,7 @@ async function loadCapabilities() {
   try {
     const res = await fetch("/api/capabilities");
     const data = await res.json();
+    if (!res.ok || !Array.isArray(data.providers)) throw new Error("Lanes unavailable");
     grid.innerHTML = "";
     for (const p of data.providers || []) {
       const card = document.createElement("article");
@@ -254,9 +342,12 @@ async function loadCapabilities() {
       `;
       grid.appendChild(card);
     }
-    setStatus(`${data.providers?.length || 0} lanes online in provider mixer`);
+    capabilitiesLoaded = true;
+    if (!missionPending && !hasResponse) setStatus(`${data.providers.length} local adapter stubs available for planning`);
   } catch {
+    capabilitiesLoaded = false;
     grid.innerHTML = "<p class='loading'>Could not load lanes. Is the command deck server running?</p>";
+    if (!missionPending && !hasResponse) setStatus("Lane list unavailable. Select Lanes to retry.");
   }
 }
 
@@ -270,6 +361,7 @@ function escapeHtml(str) {
 
 function renderResponse(payload) {
   const r = payload.response;
+  hasResponse = true;
   $("#hero-intent").textContent = r.intent;
   $("#hero-specialist").textContent = `${r.specialist} · ${r.model_route}`;
   $("#response-meta").textContent = r.summary;
@@ -304,23 +396,33 @@ function renderResponse(payload) {
 }
 
 async function runMission() {
+  if (missionPending) return;
   const mission = $("#mission-input").value.trim();
   if (!mission) {
     setStatus("Enter a mission before launching.");
     return;
   }
 
-  const budgetRaw = $("#budget-input").value;
+  const budgetInput = $("#budget-input");
+  const budgetRaw = budgetInput.value.trim();
   const body = { mission };
-  if (budgetRaw) body.budget_usd = parseFloat(budgetRaw);
+  const budget = Number(budgetRaw);
+  if (budgetInput.validity?.badInput || (budgetRaw && (!Number.isFinite(budget) || budget < 0))) {
+    setStatus("Budget must be a finite, nonnegative number.");
+    budgetInput.focus();
+    return;
+  }
+  if (budgetRaw) body.budget_usd = budget;
 
   const btn = $("#btn-run-mission");
   const core = $("#agency-core");
-  btn.disabled = true;
+  missionPending = true;
+  [btn, ...$$(".chip[data-mission]")].forEach((control) => control.disabled = true);
+  $("#panel-mission").setAttribute("aria-busy", "true");
   core?.classList.add("processing");
   setRisk(null, true);
   hyperspace?.setIntensity?.(1);
-  setStatus("Coordinator routing mission through specialist lanes…");
+  setStatus("Local coordinator preparing a specialist plan…");
 
   try {
     const res = await fetch("/api/mission", {
@@ -332,13 +434,15 @@ async function runMission() {
     if (!res.ok) throw new Error(data.error || "Mission failed");
 
     renderResponse(data);
-    setPanel("response");
-    setStatus(`Mission complete · intent ${data.response.intent} · specialist ${data.response.specialist}`);
+    setPanel("response", { focus: true });
+    setStatus(`Plan ready · intent ${data.response.intent} · specialist ${data.response.specialist}`);
   } catch (err) {
     setStatus(`Error: ${err.message}`);
     setRisk("high");
   } finally {
-    btn.disabled = false;
+    missionPending = false;
+    [btn, ...$$(".chip[data-mission]")].forEach((control) => control.disabled = false);
+    $("#panel-mission").setAttribute("aria-busy", "false");
     core?.classList.remove("processing");
     hyperspace?.setIntensity?.(0.5);
   }
@@ -346,33 +450,40 @@ async function runMission() {
 
 function wireUi() {
   $$(".dock-item[data-panel]").forEach((btn) => {
-    btn.addEventListener("click", () => setPanel(btn.dataset.panel));
+    btn.addEventListener("click", () => {
+      setPanel(btn.dataset.panel, { focus: true });
+      if (btn.dataset.panel === "capabilities" && !capabilitiesLoaded) loadCapabilities();
+    });
   });
 
   $("#btn-run-mission")?.addEventListener("click", runMission);
   $("#btn-focus-core")?.addEventListener("click", () => {
     $("#agency-core")?.classList.remove("dim");
-    setPanel("mission");
+    setPanel("mission", { focus: true });
   });
 
   $$(".chip[data-mission]").forEach((chip) => {
     chip.addEventListener("click", () => {
+      if (missionPending) return;
       $("#mission-input").value = chip.dataset.mission;
       runMission();
     });
   });
 
   $("#mission-input")?.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) runMission();
+    if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
+      e.preventDefault();
+      runMission();
+    }
   });
 }
 
 // ——— Boot ———
 
-hyperspace = initHyperspace();
 initParallax();
 startTimeSlice();
 updateHyperDepth();
 wireUi();
 loadCapabilities();
 setPanel("mission");
+startHyperspace();

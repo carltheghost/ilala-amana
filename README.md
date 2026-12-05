@@ -46,6 +46,10 @@ guarantee profit or safely trade/spend on its own.
 A Cursor Cloud–style spatial desktop: hyperspace WebGL, glass panels, dock, and live
 routing into the same agency backend as the CLI.
 
+This is a **local planning demo**. The provider adapters and tools are stubs;
+the output is a plan, and no external model, brokerage, shipping, or media
+provider is connected. The existing approval gates appear with each plan.
+
 ```bash
 python3 -m supersub_agency --desktop
 # or: supersub --desktop --port 8765
@@ -53,6 +57,18 @@ python3 -m supersub_agency --desktop
 
 Then open **http://127.0.0.1:8765/** — compose missions, browse provider lanes, and
 read specialist output in floating panels with parallax depth.
+
+Use the dock to switch panels, or choose Core to return to the composer.
+`Ctrl+Enter` / `Cmd+Enter` prepares a plan from the mission field. Quick vectors
+use the same planner. Only one mission runs at a time, and budget caps must be
+finite, nonnegative numbers. Provider lanes can be retried by selecting Lanes
+if the local API is temporarily unavailable.
+
+The desktop binds to `127.0.0.1`; `--no-browser` leaves browser opening to you,
+and `--port 0` prints an available local port. The Three.js r170 module and MIT
+license are packaged locally. Fonts have a system fallback. The planner stays
+usable when WebGL is unavailable; reduced motion freezes the background and
+removes parallax, and narrow screens use a smaller starfield.
 
 ### CLI
 
@@ -82,6 +98,37 @@ Run tests:
 
 ```bash
 python3 -m unittest discover -s tests
+```
+
+### Verify the desktop
+
+The standard-library HTTP tests cover routing, approval gates, malformed
+requests, finite budgets, and containment of static files. Optional development
+checks run the actual UI source against the local Python API:
+
+```bash
+npm ci --ignore-scripts
+npm test
+```
+
+These checks need Node 22 or newer. Node and its development packages are not
+required to run the CLI or desktop. For actual browser geometry, keyboard,
+touch, reduced motion, WebGL, and fallback checks:
+
+```bash
+python3 -m pip install -r tests/requirements-browser.txt
+python3 -m playwright install chromium
+python3 tests/browser_desktop.py
+```
+
+The browser proof saves its report and screenshots under
+`artifacts/desktop-browser/`. The same checks run in the Desktop command deck
+GitHub workflow. A DOM fixture pass alone does not establish a browser pass.
+To verify that an installable wheel includes the exact local graphics assets:
+
+```bash
+python3 -m pip wheel . --no-deps --wheel-dir dist
+python3 tests/verify_wheel.py
 ```
 
 ## How to make it powerful
